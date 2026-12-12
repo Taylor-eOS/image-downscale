@@ -1,11 +1,30 @@
+import os
+import shutil
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from PIL import Image, ImageTk
-import os
-import shutil
 
 items = []
 folder = ""
+cycle_next = {0: 768, 768: 1024, 1024: 1536, 1536: 2048, 2048: 3072, 3072: 0}
+
+def apply_target(var, fr, lab, sz, orig, fad, new_target):
+    var.set(new_target)
+    if new_target > 0:
+        fr.config(highlightbackground="dodgerblue", highlightthickness=4)
+        sz.config(text=f"{new_target}px", fg="black")
+        lab.config(image=orig)
+        lab.image = orig
+    elif new_target < 0:
+        fr.config(highlightbackground="red", highlightthickness=4)
+        sz.config(text="Delete original", fg="black")
+        lab.config(image=fad)
+        lab.image = fad
+    else:
+        fr.config(highlightthickness=0)
+        sz.config(text="Choose size", fg="gray")
+        lab.config(image=orig)
+        lab.image = orig
 
 def select_folder():
     global folder, items
@@ -42,31 +61,12 @@ def select_folder():
             size_lbl = tk.Label(frame, text="Choose size", font=("", 9), fg="gray")
             size_lbl.pack()
             def cycle_handler(event, var=target_var, fr=frame, lab=lbl, sz=size_lbl, orig=photo, fad=faded_photo):
-                current = var.get()
-                if current == 0:
-                    new_target = 1024
-                elif current == 1024:
-                    new_target = 1536
-                elif current == 1536:
-                    new_target = 2048
-                elif current == 2048:
-                    new_target = 3072
-                elif current == 3072:
-                    new_target = 0
-                else:
-                    new_target = 1024
-                var.set(new_target)
-                if new_target > 0:
-                    fr.config(highlightthickness=4)
-                    sz.config(text=f"{new_target}px", fg="black")
-                    lab.config(image=orig)
-                    lab.image = orig
-                else:
-                    fr.config(highlightthickness=0)
-                    sz.config(text="Choose size", fg="gray")
-            lbl.bind("<Button-1>", cycle_handler)
-            name.bind("<Button-1>", cycle_handler)
-            size_lbl.bind("<Button-1>", cycle_handler)
+                apply_target(var, fr, lab, sz, orig, fad, cycle_next.get(var.get(), 0))
+            def delete_handler(event, var=target_var, fr=frame, lab=lbl, sz=size_lbl, orig=photo, fad=faded_photo):
+                apply_target(var, fr, lab, sz, orig, fad, 0 if var.get() < 0 else -1)
+            for widget in (lbl, name, size_lbl):
+                widget.bind("<Button-1>", cycle_handler)
+                widget.bind("<Button-3>", delete_handler)
             items.append((p, target_var, photo, faded_photo, frame, size_lbl))
         except:
             pass
@@ -84,49 +84,51 @@ def unselect_all():
         lab.image = orig
 
 def process_selected():
-    selected_any = any(var.get() > 0 for _, var, _, _, _, _ in items)
+    selected_any = any(var.get() != 0 for _, var, _, _, _, _ in items)
     if not selected_any:
-        messagebox.showinfo("No selection", "No images have a target size selected.")
+        messagebox.showinfo("No selection", "No images have a target size or delete selected.")
         return
     count = 0
     for item in items:
         p, var, orig, fad, frame, sz = item
         target = var.get()
-        if target <= 0:
+        if target == 0:
             continue
         try:
-            im = Image.open(p)
-            w, h = im.size
-            #resized_dir = os.path.join(folder, f"resized_{target}")
-            resized_dir = os.path.join(folder, f"resized")
-            os.makedirs(resized_dir, exist_ok=True)
-            save_p = os.path.join(resized_dir, os.path.basename(p))
-            if max(w, h) <= target:
-                shutil.copy2(p, save_p)
+            if target < 0:
+                os.remove(p)
             else:
-                ratio = target / max(w, h)
-                nw = round(w * ratio)
-                nh = round(h * ratio)
-                rim = im.resize((nw, nh), Image.LANCZOS)
-                if im.format == "JPEG":
-                    save_kwargs = {"quality": 95, "optimize": True}
-                    exif = im.info.get("exif")
-                    if exif is not None:
-                        save_kwargs["exif"] = exif
-                    rim.save(save_p, **save_kwargs)
+                im = Image.open(p)
+                w, h = im.size
+                resized_dir = os.path.join(folder, "resized")
+                os.makedirs(resized_dir, exist_ok=True)
+                save_p = os.path.join(resized_dir, os.path.basename(p))
+                if max(w, h) <= target:
+                    shutil.copy2(p, save_p)
                 else:
-                    rim.save(save_p)
+                    ratio = target / max(w, h)
+                    nw = round(w * ratio)
+                    nh = round(h * ratio)
+                    rim = im.resize((nw, nh), Image.LANCZOS)
+                    if im.format == "JPEG":
+                        save_kwargs = {"quality": 95, "optimize": True}
+                        exif = im.info.get("exif")
+                        if exif is not None:
+                            save_kwargs["exif"] = exif
+                        rim.save(save_p, **save_kwargs)
+                    else:
+                        rim.save(save_p)
             lab = frame.winfo_children()[0]
             lab.config(image=fad)
             lab.image = fad
-            sz.config(text="Processed", fg="green")
+            sz.config(text="Deleted" if target < 0 else "Processed", fg="green")
             var.set(0)
             frame.config(highlightthickness=0)
             count += 1
         except Exception as e:
             print(f"Error processing {p}: {e}")
     if count > 0:
-        messagebox.showinfo("Completed", f"Saved {count} images to their selected sizes.")
+        messagebox.showinfo("Completed", f"Processed {count} images.")
     else:
         messagebox.showinfo("Completed", "Processing failed. Check console for errors.")
 
@@ -161,4 +163,3 @@ bottom.pack(fill=tk.X, pady=10)
 tk.Button(bottom, text="Unselect all", command=unselect_all).pack(side=tk.LEFT, padx=20)
 tk.Button(bottom, text="Process Selected Images", command=process_selected).pack(side=tk.LEFT, padx=20)
 root.mainloop()
-
